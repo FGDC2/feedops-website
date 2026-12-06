@@ -1,6 +1,10 @@
 (function () {
   var meetingConversionSent = false;
   var conversionState = window.__feedOpsConversionState = window.__feedOpsConversionState || {};
+  var trustedMeetingOrigins = {
+    "https://meetings.hubspot.com": true,
+    "https://meetings-ap1.hubspot.com": true
+  };
 
   function claimConversion(key) {
     var now = Date.now();
@@ -16,6 +20,26 @@
     conversionState[key] = now;
     return true;
   }
+
+  function isTrustedMeetingMessage(event) {
+    if (!trustedMeetingOrigins[event.origin]) {
+      return false;
+    }
+
+    return Array.prototype.some.call(
+      document.querySelectorAll(".meetings-iframe-container iframe"),
+      function (iframe) {
+        var iframeOrigin;
+        try {
+          iframeOrigin = new URL(iframe.src, window.location.href).origin;
+        } catch (error) {
+          return false;
+        }
+
+        return trustedMeetingOrigins[iframeOrigin] && event.source === iframe.contentWindow;
+      }
+    );
+  }
   var backLink = document.querySelector("[data-history-back]");
   if (backLink) {
     backLink.addEventListener("click", function (event) {
@@ -27,7 +51,7 @@
   }
 
   window.addEventListener("message", function (event) {
-    if (event.origin !== "https://meetings.hubspot.com" || !event.data.meetingBookSucceeded) {
+    if (!isTrustedMeetingMessage(event) || !event.data || event.data.meetingBookSucceeded !== true) {
       return;
     }
     if (meetingConversionSent || !claimConversion("meeting")) {

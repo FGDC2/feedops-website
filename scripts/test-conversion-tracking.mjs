@@ -2,6 +2,7 @@
 
 import { readFile } from "node:fs/promises";
 import process from "node:process";
+import vm from "node:vm";
 
 const ROOT = new URL("..", import.meta.url);
 const BASE_URL = process.env.FEEDOPS_BASE_URL || "https://feedops.com";
@@ -99,6 +100,62 @@ async function checkStaticSource() {
   for (const [description, result] of checks) {
     result ? pass(description) : fail(description);
   }
+
+  checkMeetingMessageHandling(files.demo);
+}
+
+function checkMeetingMessageHandling(source) {
+  const dataLayer = [];
+  const listeners = {};
+  const meetingWindow = {};
+  const untrustedWindow = {};
+  const iframe = {
+    src: "https://meetings.hubspot.com/frank333/book-live-demo-",
+    contentWindow: meetingWindow,
+  };
+  const container = {
+    hasAttribute: () => false,
+    querySelector: (selector) => selector === "iframe" ? iframe : null,
+  };
+  const firstScript = { parentNode: { insertBefore: () => {} } };
+  const document = {
+    createElement: () => ({ setAttribute: () => {} }),
+    getElementById: () => null,
+    getElementsByTagName: () => [firstScript],
+    querySelector: () => null,
+    querySelectorAll: (selector) => selector === ".meetings-iframe-container iframe" ? [iframe] : [container],
+  };
+  const sessionStorage = new Map();
+  const window = {
+    addEventListener: (name, listener) => { listeners[name] = listener; },
+    dataLayer,
+    location: { href: "https://feedops.com/book-live-demo/", origin: "https://feedops.com", pathname: "/book-live-demo/" },
+    sessionStorage: {
+      getItem: (key) => sessionStorage.get(key) || null,
+      setItem: (key, value) => sessionStorage.set(key, value),
+    },
+    setTimeout: () => {},
+  };
+  const context = vm.createContext({ Date, URL, document, escape, window });
+  vm.runInContext(source, context);
+
+  const successData = {
+    meetingBookSucceeded: true,
+    meetingsPayload: { bookingResponse: { postResponse: { contact: {} } } },
+  };
+  listeners.message({ origin: "https://example.com", source: meetingWindow, data: successData });
+  listeners.message({ origin: "https://meetings-ap1.hubspot.com", source: untrustedWindow, data: successData });
+  const ignoredUntrustedMessages = dataLayer.length === 0;
+
+  listeners.message({ origin: "https://meetings-ap1.hubspot.com", source: meetingWindow, data: successData });
+  listeners.message({ origin: "https://meetings-ap1.hubspot.com", source: meetingWindow, data: successData });
+
+  ignoredUntrustedMessages
+    ? pass("demo ignores booking messages from an untrusted origin or window")
+    : fail("demo accepted a booking message from an untrusted origin or window");
+  dataLayer.length === 1 && dataLayer[0].event === FLOWS.meeting.event
+    ? pass("demo accepts the AP1 HubSpot success message exactly once")
+    : fail("demo did not accept the AP1 HubSpot success message exactly once");
 }
 
 async function checkLiveGtmConfig() {
